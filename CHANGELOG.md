@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4](https://github.com/seuros/pool_machines/compare/pool_machines/v0.5.3...pool_machines/v0.5.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* skip empty blocks during idle scans ([6aedbf4](https://github.com/seuros/pool_machines/commit/6aedbf45dcfd42c9343e64b851e478b7ee842696))
+
 ## [0.5.3](https://github.com/seuros/pool_machines/compare/pool_machines/v0.5.2...pool_machines/v0.5.3) (2026-11-16)
 
 
