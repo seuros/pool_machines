@@ -95,6 +95,14 @@ assert_eq!(other.checkin(handle, at(0)), Err(Refusal::Stale));
   counts the busy ones, so there is no second count to drift from them and
   no invariant arm. The core has no dependency besides `periscope-machines`,
   and it never panics.
+- **Scan costs.** `checked_out`, `checkout` and `retire_idle` are O(N) in
+  the worst case and use O(1) extra space. In large pools the idle scan
+  skips leading blocks of vacant or busy slots by testing their states
+  together, without maintaining an index. Checkout keeps the lowest slot
+  among equally old resources. Retirement takes the lowest eligible slot,
+  not necessarily the oldest. Outside a drain, eligibility means idle since
+  or before `now - idle_for`. If that cutoff precedes the epoch, no slot
+  qualifies: the pool records `now` and returns `Ok(None)` without a scan.
 - **Which answers record the clock.** An honoured answer records `now`
   exactly when it depends on `now`:
 

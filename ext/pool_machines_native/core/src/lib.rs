@@ -156,13 +156,11 @@ impl<const N: usize> Pool<N> {
     /// Number of outstanding checkouts: the busy slots. O(N).
     #[must_use]
     pub fn checked_out(&self) -> u32 {
-        let busy = self
-            .slots
+        // Every constructor holds N to `1..=u32::MAX`, so the sum fits.
+        self.slots
             .iter()
-            .filter(|state| matches!(state, Slot::Busy(_)))
-            .count();
-        // Every constructor holds N to `1..=u32::MAX`, so the count fits.
-        u32::try_from(busy).unwrap_or(u32::MAX)
+            .map(|state| u32::from(matches!(state, Slot::Busy(_))))
+            .sum()
     }
 
     /// Whether [`Pool::begin_drain`] was called.
@@ -217,19 +215,18 @@ impl<const N: usize> Pool<N> {
             return Err(Refusal::Draining);
         }
         self.check_time(now)?;
-        let oldest = self
-            .slots
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(slot, state)| match state {
-                Slot::Idle(since) => Some((*since, slot, state)),
-                Slot::Vacant | Slot::Busy(_) => None,
-            })
-            .min_by_key(|&(since, slot, _)| (since, slot));
-        let Some((_, slot, state)) = oldest else {
+        let mut idle = Self::idle(&mut self.slots);
+        let Some(mut oldest) = idle.next() else {
             self.observed = now;
             return Ok(None);
         };
+        // The iterator is in slot order. Keep the first on ties.
+        for candidate in idle {
+            if candidate.0 < oldest.0 {
+                oldest = candidate;
+            }
+        }
+        let (_, slot, state) = oldest;
         // Last check: an id is only spent on a checkout that is honoured.
         let key = match self.issuer.issue() {
             Ok(key) => key,
@@ -296,6 +293,7 @@ impl<const N: usize> Pool<N> {
     /// # Errors
     ///
     /// [`Refusal::TimeRegression`]; nothing is recorded.
+    #[inline]
     pub fn retire_idle(
         &mut self,
         now: Duration,
@@ -303,19 +301,49 @@ impl<const N: usize> Pool<N> {
     ) -> Result<Option<usize>, Refusal> {
         self.check_time(now)?;
         self.observed = now;
-        let draining = self.draining;
-        let found = self
-            .slots
-            .iter_mut()
-            .enumerate()
-            .find(|(_, state)| match state {
-                Slot::Idle(since) => draining || now.saturating_sub(*since) >= idle_for,
-                Slot::Vacant | Slot::Busy(_) => false,
-            });
-        Ok(found.map(|(slot, state)| {
+        // All idle instants are at or before `now`. A cutoff before the
+        // caller's epoch excludes even a resource idle since instant zero.
+        let cutoff = if self.draining {
+            now
+        } else if let Some(cutoff) = now.checked_sub(idle_for) {
+            cutoff
+        } else {
+            return Ok(None);
+        };
+        let found = Self::idle(&mut self.slots).find(|&(since, _, _)| since <= cutoff);
+        Ok(found.map(|(_, slot, state)| {
             *state = Slot::Vacant;
             slot
         }))
+    }
+
+    /// Iterate idle slots in index order. For large pools, test full blocks
+    /// in the prefix without a branch per slot. Only blocks with no idle
+    /// slots can be skipped; the ordinary scan handles a partial tail.
+    fn idle(slots: &mut [Slot; N]) -> impl Iterator<Item = (Duration, usize, &mut Slot)> {
+        const BLOCK: usize = 32;
+        let mut skip = 0;
+        if N > BLOCK && !matches!(slots.first(), Some(Slot::Idle(_))) {
+            let (blocks, _) = slots.as_chunks::<BLOCK>();
+            for block in blocks {
+                let idle: u32 = block
+                    .iter()
+                    .map(|slot| u32::from(matches!(slot, Slot::Idle(_))))
+                    .sum();
+                if idle != 0 {
+                    break;
+                }
+                skip += BLOCK;
+            }
+        }
+        slots
+            .iter_mut()
+            .enumerate()
+            .skip(skip)
+            .filter_map(|(slot, state)| match *state {
+                Slot::Idle(since) => Some((since, slot, state)),
+                Slot::Vacant | Slot::Busy(_) => None,
+            })
     }
 
     /// Time regression is checked without recording: `observed` moves only

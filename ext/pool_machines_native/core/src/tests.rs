@@ -40,6 +40,51 @@ fn single_use_handles_and_oldest_idle_selection() {
 }
 
 #[test]
+fn sparse_checkout_and_retirement_keep_slot_order_across_blocks() {
+    let mut pool = pool::<99>();
+    for slot in [98, 96, 95, 64, 63, 32] {
+        assert_eq!(pool.register(slot, at(1)), Ok(Registration::Registered));
+    }
+    assert_eq!(pool.register(31, at(2)), Ok(Registration::Registered));
+    let first = checked_out(&mut pool, 2);
+    assert_eq!(first.slot(), 32);
+    assert_eq!(pool.retire_idle(at(2), at(1)), Ok(Some(63)));
+    // Retirement picks the lowest eligible index, not the oldest.
+    assert_eq!(pool.retire_idle(at(3), at(1)), Ok(Some(31)));
+    for slot in [64, 95, 96, 98] {
+        assert_eq!(checked_out(&mut pool, 3).slot(), slot);
+    }
+    assert_eq!(pool.checked_out(), 5);
+    assert_eq!(pool.checkout(at(4)), Ok(None));
+    refuses(&mut pool, Refusal::TimeRegression, |p| {
+        p.checkin(first, at(3))
+    });
+    assert_eq!(pool.checkin(first, at(4)), Ok(Returned::Idle));
+    assert_eq!(pool.checked_out(), 4);
+    assert_eq!(pool.retire_idle(at(4), Duration::ZERO), Ok(Some(32)));
+}
+
+#[test]
+fn retirement_cutoff_before_epoch_and_at_exact_nanosecond() {
+    let mut pool = pool::<65>();
+    assert_eq!(
+        pool.register(64, Duration::ZERO),
+        Ok(Registration::Registered)
+    );
+    assert_eq!(pool.retire_idle(at(1), Duration::MAX), Ok(None));
+    refuses(&mut pool, Refusal::TimeRegression, |p| p.checkout(at(0)));
+    assert_eq!(pool.retire_idle(at(1), at(1)), Ok(Some(64)));
+
+    let since = Duration::new(1, 999_999_999);
+    assert_eq!(pool.register(63, since), Ok(Registration::Registered));
+    assert_eq!(pool.retire_idle(at(2), Duration::from_nanos(2)), Ok(None));
+    assert_eq!(
+        pool.retire_idle(at(2), Duration::from_nanos(1)),
+        Ok(Some(63))
+    );
+}
+
+#[test]
 fn register_refusals_and_the_honoured_repeat() {
     let mut pool = pool::<2>();
     assert_eq!(pool.register(0, at(5)), Ok(Registration::Registered));
