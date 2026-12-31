@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.5](https://github.com/seuros/pool_machines/compare/pool_machines/v0.5.4...pool_machines/v0.5.5) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** require magnus 0.10 and matryona-machines 0.8 ([74888cb](https://github.com/seuros/pool_machines/commit/74888cb38b2693252719c140cc134c77eafaedc1))
+
 ## [0.5.4](https://github.com/seuros/pool_machines/compare/pool_machines/v0.5.3...pool_machines/v0.5.4) (2026-12-28)
 
 
